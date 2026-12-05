@@ -1,0 +1,10 @@
+.toolchain/
+*.log
+.claude/
+__pycache__/
+*.pyc
+.env
+*.key
+*.mnemonic
+gnokey-home/
+build/

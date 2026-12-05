@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheshbesh duel helper</title>
+<meta name="description" content="Keeps your hash chain for rated backgammon duels on gno.land. Your secret never leaves this browser.">
+<style>
+  :root {
+    --bg: #1b120b; --card: #2a1c11; --ink: #f3e9d6; --muted: #c8b694; --line: #4a3524;
+    --accent: #c9a66b; --red: #b4472f; --green: #3f8f5f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 0 0 8px; }
+  p { margin: 8px 0; }
+  .sub { color: var(--muted); margin-bottom: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 16px 0; }
+  .card.focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(201,166,107,.25); }
+  a { color: var(--accent); }
+  a.btn, button { display: inline-block; background: var(--accent); color: #21160d; border: 0; border-radius: 8px; padding: 10px 16px; font: 600 15px system-ui, sans-serif; text-decoration: none; cursor: pointer; margin: 4px 8px 4px 0; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  code, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; word-break: break-all; }
+  label { display: block; color: var(--muted); font-size: 14px; margin-top: 10px; }
+  input, select { width: 100%; background: #140d07; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 14px ui-monospace, Consolas, monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .warn { color: #f0b49a; }
+  .ok { color: #9fd8b3; }
+  .dice { font-size: 22px; font-weight: 700; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sheshbesh duel helper</h1>
+  <p class="sub">Rated backgammon duels on gno.land need a secret hash chain per player. This page makes it, keeps it in <strong>this browser only</strong>, and builds the transaction links. Nothing is sent anywhere until you sign a transaction in your wallet.</p>
+
+  <div id="task" class="card focus" hidden></div>
+
+  <div class="card">
+    <h2>Open a new duel</h2>
+    <p>Makes a fresh chain (one per game, never reuse it), then opens a gnoweb page where your wallet signs <code>OpenDuel</code>.</p>
+    <label for="hours">Time per move</label>
+    <select id="hours">
+      <option value="1">1 hour</option>
+      <option value="6">6 hours</option>
+      <option value="24" selected>24 hours</option>
+      <option value="72">3 days</option>
+      <option value="168">7 days</option>
+    </select>
+    <p><button id="open">Make a chain and open a duel</button></p>
+  </div>
+
+  <div class="card">
+    <h2>Your chains</h2>
+    <p>Each row is one game's secret. <span class="warn">If you clear this browser or lose the backup, you cannot move in that game and it will be lost on time.</span></p>
+    <div id="chains"></div>
+    <details>
+      <summary>Restore a chain from a backup</summary>
+      <label for="restore">Backup code (64 hex characters)</label>
+      <input id="restore" placeholder="paste a backup code">
+      <button class="ghost" id="restoreBtn">Restore</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>Settings</h2>
+    <label for="web">gnoweb address</label>
+    <input id="web">
+    <label for="realm">Realm path</label>
+    <input id="realm">
+    <p><button class="ghost" id="save">Save</button> <span id="saved" class="ok"></span></p>
+  </div>
+
+  <details class="card">
+    <summary><strong>How the dice stay fair</strong></summary>
+    <p>A chain starts from a random secret <code>s</code>: <code>L512 = sha256(s)</code>, <code>L511 = sha256(L512)</code>, down to <code>L0</code>, the commit. Only the commit goes on chain when you open or join. Each move reveals the next link up the chain; the realm checks that its sha256 is the link you revealed before, so you can never reveal anything other than what you committed to.</p>
+    <p>Your dice for a turn are <code>sha256("sheshbesh/duel/" + game + "/" + turn + "/" + your link + "/" + opponent's last link)</code>, cut into two fair dice. Your opponent's link was public before yours, and yours stays secret until you move: neither player can steer or foresee the other's roll.</p>
+  </details>
+</main>
+
+<script>
+"use strict";
+const N = 512;
+const DEFAULTS = { web: "https://onyx.testnets.gno.land", realm: "/r/nardy/sheshbesh" };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("sheshbesh:" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("sheshbesh:" + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+};
+
+const $ = (id) => document.getElementById(id);
+const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
+const sha = async (bytes) => (crypto.subtle ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)) : sha256js(bytes));
+
+// Plain SHA-256 for pages opened outside a secure context (file://, data:),
+// where crypto.subtle is missing.
+const K256 = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+function sha256js(msg) {
+  const len = msg.length, total = ((len + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(total);
+  buf.set(msg); buf[len] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(total - 8, Math.floor(len / 0x20000000)); dv.setUint32(total - 4, (len << 3) >>> 0);
+  const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) >>> 0;
+      const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+  }
+  const out = new Uint8Array(32), odv = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) odv.setUint32(i * 4, h[i]);
+  return out;
+}
+const isHex64 = (s) => /^[0-9a-f]{64}$/.test(s);
+
+// links[0] is the commit, links[N] = sha256(secret)
+async function chainOf(secretHex) {
+  const links = new Array(N + 1);
+  let b = await sha(unhex(secretHex));
+  links[N] = hex(b);
+  for (let k = N - 1; k >= 0; k--) { b = await sha(b); links[k] = hex(b); }
+  return links;
+}
+
+// A link may name the realm and the gnoweb host; only well-formed values are
+// taken from it, anything else falls back to the saved settings.
+const okRealm = (r) => /^\/r\/[a-z0-9_]+\/sheshbesh$/.test(r);
+const okWeb = (w) => /^https:\/\/([a-z0-9-]+\.)*gno\.land$/.test(w) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(w);
+function settings() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const web = (q.get("web") || "").replace(/\/$/, ""), realm = q.get("realm") || "";
+  return {
+    web: okWeb(web) ? web : store.get("web", DEFAULTS.web).replace(/\/$/, ""),
+    realm: okRealm(realm) ? realm : store.get("realm", DEFAULTS.realm),
+  };
+}
+
+function txURL(fn, args) {
+  const s = settings();
+  const q = Object.entries(args).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+  return s.web + s.realm + "$help&func=" + fn + (q ? "&" + q : "");
+}
+function pageURL(path) { const s = settings(); return s.web + s.realm + ":" + path; }
+
+function chains() { return store.get("chains", []); }
+function saveChains(list) {
+  if (!store.set("chains", list)) alert("This browser would not save the chain. Copy its backup code now, or you cannot move later.");
+}
+
+async function newChain(label) {
+  const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const links = await chainOf(secret);
+  const list = chains();
+  list.unshift({ secret, commit: links[0], label, created: new Date().toISOString() });
+  saveChains(list);
+  return { secret, links };
+}
+
+async function findChain(tip) {
+  for (const c of chains()) {
+    const links = await chainOf(c.secret);
+    const k = links.indexOf(tip);
+    if (k >= 0) return { chain: c, links, k };
+  }
+  return null;
+}
+
+function renderChains() {
+  const list = chains();
+  if (!list.length) { $("chains").innerHTML = "<p>No chains in this browser yet.</p>"; return; }
+  const rows = list.map((c, i) => `<tr><td>${escapeHTML(c.label || "")}<br><span class="mono">commit ${c.commit.slice(0, 16)}…</span></td>
+    <td>${new Date(c.created).toLocaleString()}</td>
+    <td><button class="ghost" data-backup="${i}">Backup</button><button class="ghost" data-del="${i}">Delete</button></td></tr>`).join("");
+  $("chains").innerHTML = `<table><tr><th>Game</th><th>Made</th><th></th></tr>${rows}</table>`;
+  $("chains").querySelectorAll("[data-backup]").forEach((b) => b.onclick = () => {
+    const c = list[+b.dataset.backup];
+    prompt("Backup code for " + (c.label || "this chain") + ". Keep it private until the game is over:", c.secret);
+  });
+  $("chains").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
+    if (!confirm("Delete this chain? If its game is still running you will not be able to move.")) return;
+    const l = chains(); l.splice(+b.dataset.del, 1); saveChains(l); renderChains();
+  });
+}
+
+function escapeHTML(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function showTask(html) { const t = $("task"); t.innerHTML = html; t.hidden = false; }
+
+async function route() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.get("join")) {
+    const id = q.get("join");
+    if (!/^\d+$/.test(id)) return;
+    const { links } = await newChain("game " + id + " (joined)");
+    renderChains();
+    showTask(`<h2>Join game ${id}</h2>
+      <p>A fresh chain for this game is saved here. Your wallet will sign <code>JoinDuel</code> with its commit and first link.</p>
+      <p><a class="btn" href="${txURL("JoinDuel", { id, commit: links[0], first: links[1] })}">Join game ${id} in gnoweb</a>
+      <a class="btn" style="background:transparent;color:var(--accent);border:1px solid var(--accent)" href="${pageURL("game/" + id)}">See the table</a></p>`);
+  } else if (q.get("move")) {
+    const id = q.get("move"), tip = (q.get("tip") || "").toLowerCase();
+    if (!/^\d+$/.test(id) || !isHex64(tip)) return;
+    const found = await findChain(tip);
+    if (!found) {
+      showTask(`<h2>Game ${id}</h2><p class="warn">None of the chains in this browser leads to this game's last link. Open this page in the browser you used to open or join the game, or restore its backup code below.</p>`);
+      return;
+    }
+    if (found.k >= N) { showTask(`<h2>Game ${id}</h2><p class="warn">This chain is used up.</p>`); return; }
+    const reveal = found.links[found.k + 1];
+    showTask(`<h2>Your move in game ${id}</h2>
+      <p>Your next link is ready. The game page will show your dice and the legal moves; pick one and your wallet signs <code>Move</code>.</p>
+      <p><a class="btn" href="${pageURL("game/" + id + "?reveal=" + reveal)}">Roll and move in gnoweb</a></p>
+      <details><summary>Link (for gnokey users)</summary><p class="mono">${reveal}</p></details>`);
+  } else if (q.get("opened")) {
+    showTask(`<h2>Duel opened</h2><p>Share the lobby link with your opponent. When they join, the game page links back here for each of your moves.</p>`);
+  }
+}
+
+$("open").onclick = async () => {
+  const hours = $("hours").value;
+  const { links } = await newChain("opened " + new Date().toLocaleDateString());
+  renderChains();
+  location.href = txURL("OpenDuel", { commit: links[0], hoursPerMove: hours });
+};
+
+$("restoreBtn").onclick = async () => {
+  const v = $("restore").value.trim().toLowerCase();
+  if (!isHex64(v)) { alert("A backup code is 64 hex characters."); return; }
+  if (chains().some((c) => c.secret === v)) { alert("This chain is already here."); return; }
+  const links = await chainOf(v);
+  const list = chains(); list.unshift({ secret: v, commit: links[0], label: "restored", created: new Date().toISOString() });
+  saveChains(list); renderChains(); $("restore").value = "";
+};
+
+$("save").onclick = () => {
+  store.set("web", $("web").value.trim()); store.set("realm", $("realm").value.trim());
+  $("saved").textContent = "Saved."; setTimeout(() => $("saved").textContent = "", 1500);
+};
+
+(function init() {
+  const s = settings();
+  $("web").value = s.web; $("realm").value = s.realm;
+  renderChains();
+  route();
+  window.addEventListener("hashchange", route);
+})();
+</script>
+</body>
+</html>
