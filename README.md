@@ -5,7 +5,7 @@
 - **Live realm (Onyx testnet):** https://onyx.testnets.gno.land/r/NAMESPACE/sheshbesh
 - **Rules package:** https://onyx.testnets.gno.land/p/NAMESPACE/backgammon
 - **Duel helper:** https://emilhuseyn.github.io/sheshbesh/
-- **Demo video:** VIDEO_URL
+- **Demo video (3:25, captions only):** https://youtu.be/HLfM6Vvi-KU
 
 ![A Sheshbesh board as the realm renders it](docs/board.svg)
 
@@ -40,6 +40,7 @@ The helper page ([docs/index.html](docs/index.html)) is static: no server, no tr
 | Realm | [gno/r/sheshbesh](gno/r/sheshbesh) | Games and players in AVL trees; crossing functions `NewPractice`, `Play`, `OpenDuel`, `JoinDuel`, `CancelDuel`, `Move`, `ClaimTimeout`, `Resign`; Elo; events; and the gnoweb pages (`Render`). |
 | Duel helper | [docs/index.html](docs/index.html) | Hash chains in the browser, transaction links for open, join and move. |
 | Reference generator | [scripts/refgen.py](scripts/refgen.py) | An independent Python move generator used to check the Gno engine. |
+| Demo devnet | [video/](video) | `serve.sh` runs gnodev with seeded sample tables (`zz_demo_seed.gno`, local only, never deployed); `record.py` recorded the demo video from it. |
 
 The board is an SVG drawn by the package and embedded in the page as a data URI, so gnoweb shows it with no external assets. Point numbers on the board are always those of the player to move.
 
@@ -88,6 +89,8 @@ bash scripts/build.sh <your-g1-address> https://<your-helper-url>/
 bash scripts/deploy.sh <your-gnokey-key> <your-g1-address> only   # dry run
 bash scripts/deploy.sh <your-gnokey-key> <your-g1-address>
 ```
+
+On Windows, `scripts/go-live.ps1 <your-gnokey-key>` does both steps from PowerShell under the key's own address (`-DryRun` to simulate only).
 
 `build.sh` swaps the placeholder namespace for yours, runs the tests on that copy and leaves the tests out of the upload. `deploy.sh` simulates each `addpkg` before it broadcasts. The deployer can later point the duel links at another copy of the helper page with `SetHelperURL`.
 

@@ -122,6 +122,8 @@ func TestDuelWithHashChains(cur realm, t *testing.T) {
 	uassert.Equal(t, 1, w.Wins)
 	uassert.Equal(t, 1, l.Losses)
 	uassert.True(t, strings.Contains(Render(""), "| 1 | "), "ladder lists the winner")
+	uassert.True(t, strings.Contains(Render(""), ", +16 rating"), "finished list shows the rating gain")
+	uassert.False(t, strings.Contains(Render(""), "unhandled verb"), "no broken format verbs")
 }
 
 func TestDuelTimeoutAndResign(cur realm, t *testing.T) {

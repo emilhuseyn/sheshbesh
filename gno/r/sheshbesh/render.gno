@@ -201,7 +201,7 @@ func resultLine(g *Game) string {
 	s := ufmt.Sprintf("[Game %d](%s) (%s): %s beat %s, %s, %s, %d turns",
 		g.ID, gameURL(g.ID), kind, playerLink(seat(g, g.Winner)), playerLink(seat(g, g.Winner.Opponent())), pts, g.How, len(g.Turns))
 	if g.Kind == Duel {
-		s += ufmt.Sprintf(", %+d rating", g.EloDelta)
+		s += ufmt.Sprintf(", +%d rating", g.EloDelta) // ufmt has no %+d
 	}
 	return s
 }
